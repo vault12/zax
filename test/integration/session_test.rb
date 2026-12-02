@@ -7,6 +7,10 @@ class VerifySessionTest < ActionDispatch::IntegrationTest
 
     post '/start_session'
     _fail_response :bad_request # wrong token
+    # BodyError renders its own detail in a single head (Rails 8 raises
+    # DoubleRenderError on a second one, turning this 400 into a 500)
+    assert_equal 'Request BODY does not match this request specification',
+      response.headers['X-Error-Details']
 
     @client_token = RbNaCl::Random.random_bytes 32
     _post '/start_session', @client_token
