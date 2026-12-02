@@ -1,5 +1,11 @@
 # Changelog
 
+## [4.0.1] - 2026-12-02
+
+- Upgraded Rails to version 8.1.4.1: Rails 7.2 is out of security support and received no fixes for the November 2026 Rails advisories
+- Patched vulnerable dependencies (Puma, Rack, Nokogiri, Loofah, rails-html-sanitizer, websocket-driver) and removed the unused `redis-rails` gem
+- Adopted Zax Dashboard 1.0.22 (Angular 22.3, Glow 1.3.2)
+
 ## [4.0.0] - 2026-09-25
 
 Zax 4.0 is a security hardening release driven by the 2026 annual security review, and adds a one-command deployment for custom relay nodes.
