@@ -30,10 +30,13 @@ class SessionController < ApplicationController
 
       diff = get_diff(false)
 
+      # Count the request before rendering, never after: reportCommonErrors
+      # answers a Redis error with the relay's own 500, and Rails 8 raises
+      # DoubleRenderError if that second response follows a render.
+      adjust_difficulty
+
       # Send back our token in a base64 response body
       render plain: "#{@relay_token.to_b64}\r\n#{diff}"
-
-      adjust_difficulty
     end
   end
 
@@ -59,11 +62,12 @@ class SessionController < ApplicationController
       # signature is valid, lets make temp keys
       session_key = make_session_key h2_ct
 
+      # before rendering, as in start_session_token
+      adjust_difficulty
+
       # resond with relay temp key for this session
       # masked by client token
       render plain: "#{session_key.public_key.to_bytes.to_b64}"
-
-      adjust_difficulty
     end
   end
 
