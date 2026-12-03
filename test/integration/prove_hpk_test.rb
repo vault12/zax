@@ -151,4 +151,31 @@ class ProveHpkTest < ActionDispatch::IntegrationTest
     _post '/prove', h2(@client_token), client_temp_pk, nonce_outer, outer
     _fail_response :bad_request
   end
+
+  # Only nonce, pub_key and ctext are read from the inner packet. An extra key
+  # that is not valid UTF-8, or an extra value that is not a string, used to
+  # raise outside the rescues: a 500 and a Sentry event after one handshake.
+  # The three fields here are too short, so the proof fails on its nonce.
+  test 'prove ignores extra keys in the inner packet' do
+    ['"AA' + "\xFF" + '":"', '"n":1,"pad":"'].each do |extra|
+      @client_token = RbNaCl::Random.random_bytes 32
+      _post '/start_session', @client_token
+      _success_response
+      @relay_token = _check_body(response.body)[0].from_b64
+
+      _post '/verify_session', h2(@client_token), h2(@client_token + @relay_token)
+      _success_response
+      @session_key = _check_body(response.body)[0].from_b64
+
+      # exactly 176 plaintext bytes, as in the non-JSON test above
+      head = %({"nonce":"QQ==","pub_key":"QQ==","ctext":"QQ==",#{extra}).b
+      inner = head + ('x' * (176 - head.bytesize - 2)).b + '"}'.b
+      client_temp_sk = RbNaCl::PrivateKey.generate
+      nonce_outer = _make_nonce
+      outer = RbNaCl::Box.new(@session_key, client_temp_sk).encrypt(nonce_outer, inner)
+
+      _post '/prove', h2(@client_token), client_temp_sk.public_key.to_s, nonce_outer, outer
+      _fail_response :bad_request
+    end
+  end
 end

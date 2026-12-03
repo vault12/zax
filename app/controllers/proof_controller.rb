@@ -50,8 +50,9 @@ class ProofController < ApplicationController
         fail BodyError.new self, msg: 'prove_hpk: malformed inner packet'
       end
 
-      # decode values from base64 and make keys symbols
-      inner = Hash[inner.map { |k, v| [k.to_sym, v.from_b64] }]
+      # Read only the three known fields. Any other key is the client's, and
+      # one that is not valid UTF-8 cannot become a Symbol (EncodingError, a 500).
+      inner = %w(nonce pub_key ctext).to_h { |k| [k.to_sym, inner[k].from_b64] }
 
       # check inner nonce timestamp
       _check_nonce inner[:nonce]

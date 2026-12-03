@@ -31,9 +31,11 @@ class Commands::UploadFileCmd < Commands::FileCmd
 
     # Commit the chunk to disk BEFORE recording it in file_info: if the disk
     # write fails (e.g. ENOSPC) nothing is recorded and the client sees the
-    # error; A chunk orphaned by a metadata failure here is swept later as an untracked file.
+    # error. If the recording fails, the chunk stays on disk until the file is
+    # deleted or expires; downloadFileChunk refuses it if its size differs
+    # from the record, and a same-size one fails the recipient's decryption.
     unless FileManager.test_mode?
-      @fm.save_data uploadID, data[:ctext].from_b64, part_idx
+      @fm.save_data uploadID, ctext, part_idx
     end
 
      # === File info update ===

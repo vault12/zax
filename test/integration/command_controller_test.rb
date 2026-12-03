@@ -201,7 +201,7 @@ class CommandControllerTest < ActionDispatch::IntegrationTest
 
     ### Case A: session PRESENT, ciphertext does not authenticate (attacker
     ### without the session keys). Encrypt a well-formed body first, then
-    ### corrupt the ctext so decrypt_data raises a NaCl auth error.
+    ### corrupt the ctext so the command box fails to open (NaCl auth error).
     n = _make_nonce
     good = _client_encrypt_data(n, msg_data)
     bad_ctext = _corrupt_str(good, false)

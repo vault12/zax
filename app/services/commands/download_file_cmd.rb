@@ -23,6 +23,13 @@ class Commands::DownloadFileCmd < Commands::FileCmd
       chunk = @fm.load_data(uploadID, part_idx)
       # Recorded part with no chunk on disk: clean NOT_FOUND
       return nil unless chunk
+      # Bytes that differ in size from the record were written outside it (a
+      # partial write, a failed overwrite). Refuse to serve them under a size
+      # and nonce that describe other bytes.
+      unless chunk.bytesize == part[:chunk_size].to_i
+        logger.warn "#{WARN} chunk #{GREEN}#{dumpHex uploadID}#{ENDCLR} part #{BLUE}#{part_idx}#{ENDCLR} is #{chunk.bytesize} bytes on disk, record says #{part[:chunk_size]}: not served"
+        return nil
+      end
       file = chunk.to_b64
     else
       # Random test fill
