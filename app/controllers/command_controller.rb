@@ -25,11 +25,12 @@ class CommandController < ApplicationController
       ctext = lines[0].from_b64
       load_keys
 
-      data = decrypt_data nonce, ctext
+      plain = RbNaCl::Box.new(@client_key, @session_key).decrypt(nonce, ctext)
       # The box opened with this hpk's session key, so the sender is who the
       # preamble says. Up to this line the hpk is anyone's claim, and a
       # rejection before it is counted without a sender (report_rejection).
       @sender = @hpk
+      data = parse_command plain
       # The top-level JSON TYPE is attacker-controlled too: JSON.parse returns
       # whatever scalar or array the box carried, and data[:cmd] on a non-Hash
       # raises TypeError/NoMethodError — a 500 and a client-triggerable Sentry
@@ -179,17 +180,39 @@ class CommandController < ApplicationController
     body.split nl
   end
 
-  def decrypt_data(nonce, ctext)
-    box = RbNaCl::Box.new(@client_key, @session_key)
-    plain = box.decrypt(nonce, ctext).force_encoding('utf-8')
-    begin
+  def parse_command(plain)
+    plain.force_encoding('utf-8')
+    # force_encoding only labels the bytes. A string that is not valid UTF-8
+    # parses fine, is stored, and raises in to_json when the mailbox is
+    # rendered: a 500 on the recipient's download, not the sender's request.
+    # Every client string enters here, so this is where it is refused.
+    unless plain.valid_encoding?
+      fail BodyError.new self, msg: 'command_controller: command packet is not valid UTF-8'
+    end
+    data = begin
       JSON.parse plain, symbolize_names: true
-    rescue JSON::ParserError
+    rescue JSON::ParserError, EncodingError
       # The box opened, so the sender is authenticated — but the plaintext is
-      # not JSON: a malformed packet (400), not relay trouble. Left uncaught,
-      # ParserError reaches the generic handler as a 500 plus a Sentry event
-      # that any valid session could mint at will.
+      # not JSON, or a key escapes to invalid UTF-8 and cannot become a Symbol
+      # (EncodingError): a malformed packet (400), not relay trouble. Uncaught,
+      # either is a 500 plus a Sentry event any valid session could mint at will.
       fail BodyError.new self, msg: 'command_controller: command packet is not valid JSON'
+    end
+    check_utf8 data
+    data
+  end
+
+  # A \uXXXX escape can still produce invalid UTF-8 (a lone low surrogate), so
+  # the parsed strings are checked too. Keys are Symbols by now, and Ruby
+  # refuses to make a Symbol of invalid bytes (the EncodingError above).
+  def check_utf8(node)
+    case node
+    when String
+      unless node.valid_encoding?
+        fail BodyError.new self, msg: 'command_controller: command packet carries a string that is not valid UTF-8'
+      end
+    when Array then node.each { |v| check_utf8 v }
+    when Hash then node.each_value { |v| check_utf8 v }
     end
   end
 
@@ -270,6 +293,12 @@ class CommandController < ApplicationController
       end
       %i(uploadID nonce ctext).each do |f|
         fail ReportError.new self, msg: "uploadFileChunk: #{f} must be a string" unless data[f].is_a?(String)
+      end
+      # A NaCl nonce: base64 of NONCE_LEN bytes, what Mailbox#store holds
+      # message nonces to. Stored in the part record as sent, so it is decoded
+      # here to know it is one (a string that is not base64 raises: a 400).
+      unless data[:nonce].from_b64.bytesize == NONCE_LEN
+        fail ReportError.new self, msg: "uploadFileChunk: nonce must be base64 of #{NONCE_LEN} bytes"
       end
       fail ReportError.new self, msg: "uploadFileChunk: part must be a non-negative integer" unless data[:part].is_a?(Integer) && data[:part] >= 0
       # last_chunk drives the COMPLETE transition by truthiness, and Ruby

@@ -238,6 +238,10 @@ class SentryTest < ActionDispatch::IntegrationTest
     # the same session, rejected after decryption: named
     _send hpk, cmd: 'bogus'
     _fail_response :bad_request
+    # the box opens but the packet does not parse: named as well
+    n = _make_nonce
+    _post '/command', hpk, n, RbNaCl::Box.new(@client_key, @session_key).encrypt(n, %({"cmd":"count","x":"\xFF"}).b)
+    _fail_response :bad_request
     # a box the relay cannot open proves nothing
     @session_key = RbNaCl::PrivateKey.generate
     _send hpk, cmd: 'count'
@@ -245,8 +249,8 @@ class SentryTest < ActionDispatch::IntegrationTest
 
     named = sender_of(hpk)
     seen = sentry_metrics.map { |item| relay_attributes(item).values_at('reason', 'sender') }
-    assert_equal [['NoSession', nil], ['ClockSkew', nil], ['Report', named], ['Crypto', nil]], seen
-    assert_equal [['Report', named]], sentry_logs.map { |item| relay_attributes(item).values_at('reason', 'sender') }
+    assert_equal [['NoSession', nil], ['ClockSkew', nil], ['Report', named], ['Body', named], ['Crypto', nil]], seen
+    assert_equal [['Report', named], ['Body', named]], sentry_logs.map { |item| relay_attributes(item).values_at('reason', 'sender') }
     # the forged hpk leaves no trace at all, not even hashed
     assert_not_includes (sentry_logs + sentry_metrics).to_json, sender_of(victim)
   end
