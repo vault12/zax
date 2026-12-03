@@ -235,12 +235,41 @@ test 'verify_session answers a Redis error in difficulty accounting as a relay e
     _setup_token
     _raw_post :start_session_token, {}, @client_token
     _success_response
-    relay_token = _check_body(response.body)[0].from_b64
+    proof = h2(@client_token + _check_body(response.body)[0].from_b64)
 
     $redis.set counter, 'not a number'
-    _raw_post :verify_session_token, {}, h2(@client_token), h2(@client_token + relay_token)
+    _raw_post :verify_session_token, {}, h2(@client_token), proof
     _fail_response :internal_server_error
     assert_equal RELAY_FAILURE, response.headers['X-Error-Details']
+
+    # the failure did not spend the handshake: once Redis answers again the
+    # same proof verifies, and it stays single use after that
+    $redis.del counter
+    _raw_post :verify_session_token, {}, h2(@client_token), proof
+    _success_response
+    _raw_post :verify_session_token, {}, h2(@client_token), proof
+    _fail_response :unauthorized
+  end
+end
+
+# Failures other than Redis::CommandError reach reportCommonErrors' generic
+# rescue (severe_error): the same 500, and the handshake stays unspent too.
+test 'verify_session answers a pool timeout in difficulty accounting as a relay error' do
+  require 'minitest/mock'
+  with_dynamic_difficulty do
+    _setup_token
+    _raw_post :start_session_token, {}, @client_token
+    _success_response
+    proof = h2(@client_token + _check_body(response.body)[0].from_b64)
+
+    @controller.stub(:adjust_difficulty, -> { raise ConnectionPool::TimeoutError, 'pool exhausted' }) do
+      _raw_post :verify_session_token, {}, h2(@client_token), proof
+    end
+    _fail_response :internal_server_error
+    assert_equal RELAY_FAILURE, response.headers['X-Error-Details']
+
+    _raw_post :verify_session_token, {}, h2(@client_token), proof
+    _success_response
   end
 end
 

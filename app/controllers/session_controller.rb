@@ -59,11 +59,14 @@ class SessionController < ApplicationController
       # returns client_token and its h2() from cache
       ct, h2_ct = verify_handshake(decode)
 
+      # Count the request before rendering, as in start_session_token, and
+      # before make_session_key spends the single-use handshake: a Redis
+      # error here answers the relay's 500 and the client can retry with
+      # the same proof.
+      adjust_difficulty
+
       # signature is valid, lets make temp keys
       session_key = make_session_key h2_ct
-
-      # before rendering, as in start_session_token
-      adjust_difficulty
 
       # resond with relay temp key for this session
       # masked by client token
