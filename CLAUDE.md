@@ -22,11 +22,11 @@ rake test:controllers          # one group; also test:integration
 rake test test/integration/command_test.rb   # single test file
 ```
 
-Gemfile pin to preserve: `connection_pool < 3` — activesupport 7.2's `:redis_cache_store` breaks on boot with connection_pool 3.x.
+Gemfile pin: `connection_pool < 3`, kept from Rails 7.2, whose `:redis_cache_store` broke on boot with connection_pool 3.x. Rails 8.1's store accepts 3.x; lift the pin only in its own change, after a production boot (the test env uses `:memory_store` and never exercises it).
 
 ## Architecture
 
-Rails 7.2 API-only app with **no database** — ActiveRecord is disabled (`db/` is a stub). All state lives in Redis and, for file uploads, on disk under `shared/uploads/`. Two Redis connections: the `$redis` global (`config/initializers/redis.rb`, db 0) for mailbox/file data, and `Rails.cache` as `:redis_cache_store` (db 1) for session tokens and keys.
+Rails 8.1 API-only app with **no database** — ActiveRecord is disabled (`db/` is a stub). All state lives in Redis and, for file uploads, on disk under `shared/uploads/`. Two Redis connections: the `$redis` global (`config/initializers/redis.rb`, db 0) for mailbox/file data, and `Rails.cache` as `:redis_cache_store` (db 1) for session tokens and keys.
 
 ### Request protocol
 

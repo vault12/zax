@@ -1,6 +1,6 @@
 source 'https://rubygems.org'
 
-gem 'rails', '~> 7.2', '>= 7.2.4'
+gem 'rails', '~> 8.1', '>= 8.1.4.1'
 
 gem 'puma', '~> 7.2'
 # gem "sprockets-rails"
@@ -15,10 +15,11 @@ group :development, :test do
 end
 
 gem 'redis'
-gem 'redis-rails'
 
-# activesupport 7.2's :redis_cache_store is incompatible with connection_pool 3.x
-# (ConnectionPool.new signature change -> ArgumentError on boot). Hold at 2.x.
+# Held at 2.x since Rails 7.2, whose :redis_cache_store failed on boot with
+# connection_pool 3.x (ConnectionPool.new signature change -> ArgumentError).
+# Rails 8.1's store accepts 3.x; lift the pin in a change of its own, after a
+# production boot on 3.x.
 gem 'connection_pool', '< 3'
 
 gem 'rbnacl'

@@ -192,4 +192,103 @@ test 'difficulty' do
   # restore throttle
   Rails.configuration.x.relay.period = save_period
 end
+
+# Dynamic difficulty on at difficulty 0, for the duration of the block. Time
+# is frozen so the test and the controller name the same counter, and the
+# job election key is taken up front so no request schedules a real
+# DiffAdjustJob. Yields the counter key adjust_difficulty increments.
+def with_dynamic_difficulty
+  save_period = Rails.configuration.x.relay.period
+  save_diff = Rails.configuration.x.relay.difficulty
+  travel_to Time.utc(1997, 10, 10, 21, 6, 1)
+  Rails.configuration.x.relay.period = 15
+  Rails.configuration.x.relay.difficulty = 0
+  counter = "ZAX_session_counter_#{DateTime.now.minute / 15}"
+  $redis.del counter, ZAX_CUR_DIFF, ZAX_TEMP_DIFF
+  $redis.set ZAX_DIFF_JOB_UP, 1
+  yield counter
+ensure
+  $redis.del counter, ZAX_DIFF_JOB_UP
+  Rails.configuration.x.relay.period = save_period
+  Rails.configuration.x.relay.difficulty = save_diff
+  travel_back
+end
+
+RELAY_FAILURE = 'Something is wrong with this relay. Try again later.'
+
+# Difficulty accounting runs before the action renders. reportCommonErrors
+# answers a Redis error with the relay's own 500, and Rails 8 raises
+# DoubleRenderError when that second response follows a render.
+test 'start_session answers a Redis error in difficulty accounting as a relay error' do
+  with_dynamic_difficulty do |counter|
+    $redis.set counter, 'not a number' # INCR on it raises Redis::CommandError
+
+    _setup_token
+    _raw_post :start_session_token, {}, @client_token
+    _fail_response :internal_server_error
+    assert_equal RELAY_FAILURE, response.headers['X-Error-Details']
+  end
+end
+
+test 'verify_session answers a Redis error in difficulty accounting as a relay error' do
+  with_dynamic_difficulty do |counter|
+    _setup_token
+    _raw_post :start_session_token, {}, @client_token
+    _success_response
+    proof = h2(@client_token + _check_body(response.body)[0].from_b64)
+
+    $redis.set counter, 'not a number'
+    _raw_post :verify_session_token, {}, h2(@client_token), proof
+    _fail_response :internal_server_error
+    assert_equal RELAY_FAILURE, response.headers['X-Error-Details']
+
+    # the failure did not spend the handshake: once Redis answers again the
+    # same proof verifies, and it stays single use after that
+    $redis.del counter
+    _raw_post :verify_session_token, {}, h2(@client_token), proof
+    _success_response
+    _raw_post :verify_session_token, {}, h2(@client_token), proof
+    _fail_response :unauthorized
+  end
+end
+
+# Failures other than Redis::CommandError reach reportCommonErrors' generic
+# rescue (severe_error): the same 500, and the handshake stays unspent too.
+test 'verify_session answers a pool timeout in difficulty accounting as a relay error' do
+  require 'minitest/mock'
+  with_dynamic_difficulty do
+    _setup_token
+    _raw_post :start_session_token, {}, @client_token
+    _success_response
+    proof = h2(@client_token + _check_body(response.body)[0].from_b64)
+
+    @controller.stub(:adjust_difficulty, -> { raise ConnectionPool::TimeoutError, 'pool exhausted' }) do
+      _raw_post :verify_session_token, {}, h2(@client_token), proof
+    end
+    _fail_response :internal_server_error
+    assert_equal RELAY_FAILURE, response.headers['X-Error-Details']
+
+    _raw_post :verify_session_token, {}, h2(@client_token), proof
+    _success_response
+  end
+end
+
+test 'dynamic difficulty counts each successful handshake step once' do
+  with_dynamic_difficulty do |counter|
+    _setup_token
+    _raw_post :start_session_token, {}, @client_token
+    _success_response
+    relay_token = _check_body(response.body)[0].from_b64
+    assert_equal 1, $redis.get(counter).to_i
+
+    # a rejected verify is not counted and leaves the handshake usable
+    _raw_post :verify_session_token, {}, h2(@client_token), rand_bytes(32)
+    _fail_response :unauthorized
+    assert_equal 1, $redis.get(counter).to_i
+
+    _raw_post :verify_session_token, {}, h2(@client_token), h2(@client_token + relay_token)
+    _success_response
+    assert_equal 2, $redis.get(counter).to_i
+  end
+end
 end

@@ -4,15 +4,18 @@ require 'errors/zax_error'
 
 module Errors
   class BodyError < ZaxError
+    # Inform client about formatting errors, body check
+    # is procesed before accessing relay internal state.
+    # Given as client_detail so the one head in ZaxError#http_fail carries
+    # it: a second head raises DoubleRenderError since Rails 8.0.
+    def client_detail
+      'Request BODY does not match this request specification'
+    end
+
     def http_fail
       super
       warn "#{INFO_NEG} bad request body\n"\
         "#{@data[:msg]}: '#{@data[:body]}', #{@data[:lines]} line(s)"
-
-      # Inform client about formatting errors, body check
-      # is procesed before accessing relay internal state.
-      @controller.head :bad_request,
-        x_error_details: 'Request BODY does not match this request specification'
     end
   end
 end
